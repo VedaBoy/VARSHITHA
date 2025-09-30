@@ -1,0 +1,390 @@
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { 
+  Card, 
+  Input, 
+  Button, 
+  Space, 
+  Typography, 
+  Tag, 
+  Avatar,
+  List,
+  Badge,
+  Progress,
+  Form
+} from 'antd';
+import { 
+  SendOutlined, 
+  RobotOutlined, 
+  UserOutlined, 
+  ClockCir      <Card 
+        title={<Text strong>Interview History</Text>}
+        style={{ 
+          flex: 1,
+          marginTop: '20px',
+          overflow: 'hidden'
+        }}
+      >
+        <div style={{ 
+          height: '300px',
+          overflowY: 'auto',
+          padding: '10px'
+        }}>
+          <List
+            itemLayout="horizontal"
+            dataSource={candidate?.chatHistory || []}utlined
+} from '@ant-design/icons';
+import { useStore } from '../store/useStore';
+
+const { TextArea } = Input;
+const { Text, Title } = Typography;
+
+const ChatInterface = ({ candidate, onInterviewComplete }) => {
+  const { addChatMessage, updateCandidate } = useStore();
+  
+  // State
+  const [message, setMessage] = useState('');
+  const [currentQuestion, setCurrentQuestion] = useState(null);
+  const [timeLeft, setTimeLeft] = useState(0);
+  const [isAnswerSubmitted, setIsAnswerSubmitted] = useState(false);
+  const [questionsAnswered, setQuestionsAnswered] = useState(0);
+  const [allQuestions, setAllQuestions] = useState(null);
+  
+  // Refs
+  const chatEndRef = useRef(null);
+  const inputRef = useRef(null);
+  const timerRef = useRef(null);
+
+  // Constants
+  const QUESTION_CONFIG = useMemo(() => ({
+    easy: { count: 2, timeLimit: 20 }, // 20 seconds
+    medium: { count: 2, timeLimit: 60 }, // 1 minute  
+    hard: { count: 2, timeLimit: 120 } // 2 minutes
+  }), []);
+
+  const TOTAL_QUESTIONS = 6;
+
+  // Function declarations using useCallback
+  const submitAnswer = useCallback(async (answer) => {
+    if (isAnswerSubmitted || !currentQuestion || !candidate?.id) return;
+
+    addChatMessage(candidate.id, {
+      type: 'user',
+      content: answer || '(No answer provided)',
+      timestamp: new Date().toISOString()
+    });
+
+    clearInterval(timerRef.current);
+    setIsAnswerSubmitted(true);
+    setMessage('');
+
+    setTimeout(() => {
+      setQuestionsAnswered(prev => prev + 1);
+    }, 1500);
+  }, [isAnswerSubmitted, currentQuestion, addChatMessage, candidate]);
+
+  const completeInterview = useCallback(() => {
+    clearInterval(timerRef.current);
+    if (candidate?.id) {
+      updateCandidate(candidate.id, { status: 'completed' });
+      addChatMessage(candidate.id, {
+        type: 'ai',
+        content: "Thank you for completing the interview! Your responses have been recorded.",
+        timestamp: new Date().toISOString()
+      });
+    }
+    if (onInterviewComplete) {
+      onInterviewComplete();
+    }
+  }, [candidate, onInterviewComplete, updateCandidate, addChatMessage]);
+
+  const handleTimeUp = useCallback(async () => {
+    if (isAnswerSubmitted) return;
+    
+    setIsAnswerSubmitted(true);
+    clearInterval(timerRef.current);
+    await submitAnswer('');
+    
+    if (candidate?.id) {
+      setTimeout(() => {
+        setQuestionsAnswered(prev => prev + 1);
+        updateCandidate(candidate.id, { 
+          status: 'in-progress',
+          currentQuestionIndex: questionsAnswered + 1
+        });
+      }, 2000);
+    }
+  }, [isAnswerSubmitted, submitAnswer, questionsAnswered, candidate, updateCandidate]);
+
+  const showNextQuestion = useCallback((index, questions) => {
+    if (!questions || index >= questions.length) {
+      completeInterview();
+      return;
+    }
+    
+    const question = questions[index];
+    setCurrentQuestion(question);
+    setIsAnswerSubmitted(false);
+    
+    const timeLimit = QUESTION_CONFIG[question.difficulty].timeLimit;
+    setTimeLeft(timeLimit);
+    
+    clearInterval(timerRef.current);
+    timerRef.current = setInterval(() => {
+      setTimeLeft(prev => {
+        if (prev <= 1) {
+          handleTimeUp();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    
+    if (candidate?.id) {
+      addChatMessage(candidate.id, {
+        type: 'ai',
+        content: question.question,
+        timestamp: new Date().toISOString(),
+        metadata: { difficulty: question.difficulty }
+      });
+    }
+    
+    if (inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [QUESTION_CONFIG, handleTimeUp, addChatMessage, candidate, completeInterview]);
+
+  // Effects
+  useEffect(() => {
+    if (candidate && candidate.status === 'in-progress' && !allQuestions) {
+      const fetchAllQuestions = async () => {
+        try {
+          const response = await fetch('http://127.0.0.1:8000/generate_questions', {
+            method: 'GET',
+            headers: { 'Content-Type': 'application/json' },
+          });
+          
+          if (!response.ok) {
+            throw new Error('Failed to get questions from backend');
+          }
+          
+          const result = await response.json();
+          setAllQuestions(result.questions);
+          
+          setTimeout(() => {
+            if (candidate?.id) {
+              addChatMessage(candidate.id, {
+                type: 'ai',
+                content: "👋 Hello! I'm your AI interviewer. I've prepared some questions based on your resume. Let's begin!",
+                timestamp: new Date().toISOString()
+              });
+            }
+          }, 500);
+          
+          setTimeout(() => {
+            showNextQuestion(0, result.questions);
+          }, 2000);
+          
+        } catch (error) {
+          console.error('Error fetching questions:', error);
+          
+          const fallbackQuestions = [
+            { 
+              question: "Explain React hooks (useState, useEffect, useCallback) and their use cases. Provide examples of when you would use each.",
+              difficulty: "easy",
+              expectedTopics: ["useState", "useEffect", "Custom Hooks", "Hook Rules"]
+            },
+            { 
+              question: "What is Node.js event loop? How does it handle asynchronous operations? Explain with examples.",
+              difficulty: "easy",
+              expectedTopics: ["Event Loop", "Async Operations", "Callback Queue"]
+            },
+            { 
+              question: "Compare Class Components vs Functional Components in React. Discuss lifecycle methods and their hook equivalents.",
+              difficulty: "medium",
+              expectedTopics: ["Class vs Function Components", "Component Lifecycle", "Hook Migrations"]
+            },
+            { 
+              question: "Explain Express.js middleware, routing, and error handling. How would you structure a REST API using Express?",
+              difficulty: "medium",
+              expectedTopics: ["Express Middleware", "REST API Design", "Error Handling"]
+            },
+            { 
+              question: "Describe React's performance optimization techniques (memo, useMemo, useCallback). When and why would you use them?",
+              difficulty: "hard",
+              expectedTopics: ["Performance Optimization", "Memoization", "Re-rendering Prevention"]
+            },
+            { 
+              question: "How would you implement server-side rendering (SSR) with React and Node.js? Discuss benefits and challenges.",
+              difficulty: "hard",
+              expectedTopics: ["Server-Side Rendering", "Next.js", "Performance Benefits"]
+            }
+          ];
+          setAllQuestions(fallbackQuestions);
+          setTimeout(() => {
+            showNextQuestion(0, fallbackQuestions);
+          }, 1000);
+        }
+      };
+      
+      fetchAllQuestions();
+    }
+  }, [candidate, allQuestions, addChatMessage, showNextQuestion]);
+
+  useEffect(() => {
+    if (allQuestions && questionsAnswered > 0 && questionsAnswered < TOTAL_QUESTIONS) {
+      setTimeout(() => {
+        showNextQuestion(questionsAnswered, allQuestions);
+      }, 2000);
+    } else if (questionsAnswered >= TOTAL_QUESTIONS) {
+      completeInterview();
+    }
+  }, [questionsAnswered, allQuestions, completeInterview, showNextQuestion, TOTAL_QUESTIONS]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [currentQuestion, isAnswerSubmitted]);
+
+  // Event handlers
+  const handleSubmit = async () => {
+    if (!message.trim() || isAnswerSubmitted) return;
+    await submitAnswer(message.trim());
+  };
+
+  const handleKeyPress = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit();
+    }
+  };
+
+  // Render methods
+  const renderTimerTag = () => (
+    <Tag icon={<ClockCircleOutlined />} color={timeLeft < 10 ? 'error' : 'default'}>
+      {timeLeft}s
+    </Tag>
+  );
+
+  const renderDifficultyTag = () => (
+    currentQuestion && (
+      <Tag color={
+        currentQuestion.difficulty === 'easy' ? 'success' :
+        currentQuestion.difficulty === 'medium' ? 'warning' : 'error'
+      }>
+        {currentQuestion.difficulty}
+      </Tag>
+    )
+  );
+
+  const renderProgressInfo = () => (
+    <Space>
+      <Badge count={questionsAnswered + 1} color="blue" />
+      <Text type="secondary">of {TOTAL_QUESTIONS} questions</Text>
+    </Space>
+  );
+
+  return (
+    <Card 
+      title={
+        <Space>
+          <Title level={4}>Technical Interview</Title>
+          {renderProgressInfo()}
+        </Space>
+      }
+      extra={
+        <Space>
+          {currentQuestion && !isAnswerSubmitted && renderTimerTag()}
+          {renderDifficultyTag()}
+        </Space>
+      }
+      style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
+      styles={{
+        body: { flex: 1, display: 'flex', flexDirection: 'column' }
+      }}
+    >
+      <div style={{ flex: 1, overflowY: 'auto', marginBottom: 16 }}>
+        <List
+          itemLayout="horizontal"
+          dataSource={candidate?.messages || []}
+          renderItem={(msg) => (
+            <List.Item>
+              <List.Item.Meta
+                avatar={
+                  <Avatar icon={msg.type === 'ai' ? <RobotOutlined /> : <UserOutlined />} />
+                }
+                title={msg.type === 'ai' ? 'AI Interviewer' : 'You'}
+                description={msg.content}
+              />
+            </List.Item>
+          )}
+        />
+        <div ref={chatEndRef} />
+      </div>
+
+      {currentQuestion && (
+        <Card
+          style={{ marginBottom: '20px' }}
+          title={
+            <Space>
+              <Text strong>Question {questionsAnswered + 1} of {TOTAL_QUESTIONS}</Text>
+              {currentQuestion.difficulty && (
+                <Tag 
+                  color={
+                    currentQuestion.difficulty === 'easy' ? 'success' :
+                    currentQuestion.difficulty === 'medium' ? 'warning' :
+                    'error'
+                  }
+                >
+                  {currentQuestion.difficulty.toUpperCase()}
+                </Tag>
+              )}
+              {timeLeft > 0 && (
+                <Tag icon={<ClockCircleOutlined />} color={timeLeft <= 10 ? 'error' : 'default'}>
+                  {timeLeft}s remaining
+                </Tag>
+              )}
+            </Space>
+          }
+        >
+          <Text style={{ fontSize: '16px', display: 'block', marginBottom: '20px' }}>
+            {currentQuestion.question}
+          </Text>
+          
+          <Form layout="vertical">
+            <Form.Item label="Your Answer:">
+              <TextArea
+                ref={inputRef}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="Type your answer here..."
+                autoSize={{ minRows: 4, maxRows: 8 }}
+                disabled={isAnswerSubmitted}
+                style={{ marginBottom: '10px' }}
+              />
+            </Form.Item>
+            <Form.Item>
+              <Button 
+                type="primary"
+                icon={<SendOutlined />}
+                onClick={() => submitAnswer(message)}
+                disabled={isAnswerSubmitted || !message.trim()}
+                block
+              >
+                Submit Answer
+              </Button>
+            </Form.Item>
+          </Form>
+        </Card>
+      )}
+      
+      <Progress 
+        percent={(questionsAnswered / TOTAL_QUESTIONS) * 100}
+        size="small"
+        status={questionsAnswered === TOTAL_QUESTIONS ? 'success' : 'active'}
+        format={() => `${questionsAnswered}/${TOTAL_QUESTIONS} Questions`}
+        style={{ marginBottom: 16 }}
+      />
+    </Card>
+  );
+};
+
+export default ChatInterface;
